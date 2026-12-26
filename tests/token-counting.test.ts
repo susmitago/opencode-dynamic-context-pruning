@@ -193,3 +193,29 @@ test("countTokens matches the tokenizer package and stays fast across many calls
     }
     assert.ok(performance.now() - start < 2000, "countTokens should reuse one tokenizer")
 })
+
+test("countTokens does not stall on long runs without a token boundary", () => {
+    countTokens("warm up")
+    for (const run of ["a", " ", "=", "字", "🚀"]) {
+        const start = performance.now()
+        const count = countTokens(run.repeat(100_000))
+        // One character repeated 100,000 times took ~5 s in one piece.
+        assert.ok(performance.now() - start < 2500, `counting repeated ${JSON.stringify(run)}`)
+        assert.ok(count > 0)
+    }
+})
+
+test("countTokens stays close to the exact count when it cuts a long run", () => {
+    const minified = JSON.stringify(
+        Array.from({ length: 400 }, (_, id) => ({ id, name: `item-${id}`, ok: id % 3 === 0 })),
+    )
+    const pairs = "🚀".repeat(1500)
+    for (const sample of [minified, `x${pairs}`, "a".repeat(5000)]) {
+        const exact = anthropicTokenizer.countTokens(sample)
+        const cuts = Math.ceil(sample.length / 1000)
+        assert.ok(Math.abs(countTokens(sample) - exact) <= 2 * cuts)
+    }
+
+    const longestWhole = `${"b".repeat(1000)} ${"c".repeat(1000)}`
+    assert.equal(countTokens(longestWhole), anthropicTokenizer.countTokens(longestWhole))
+})

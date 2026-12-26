@@ -8,11 +8,41 @@ const getAnthropicTokenizer = (_anthropicTokenizer.getTokenizer ??
 // The package's countTokens() builds a new tokenizer on every call, which is slow.
 // Build one once and reuse it, encoding the same way countTokens() does.
 let anthropicTokenizer: ReturnType<typeof getAnthropicTokenizer> | undefined
+
+// Encoding takes time quadratic in the length of a run the tokenizer cannot break up, such as
+// one character repeated: 100,000 of them block the event loop for seconds. Cut such runs into
+// pieces of this many characters. Each cut can move the count by a token or so.
+const MAX_RUN_LENGTH = 1000
+const LONG_RUN = new RegExp(`\\s{${MAX_RUN_LENGTH + 1},}|\\S{${MAX_RUN_LENGTH + 1},}`, "g")
+
+function splitLongRuns(text: string): string[] {
+    const pieces: string[] = []
+    let start = 0
+    for (const run of text.matchAll(LONG_RUN)) {
+        const end = run.index + run[0].length
+        let cut = run.index + MAX_RUN_LENGTH
+        while (cut < end) {
+            // Keep both halves of a surrogate pair together.
+            const code = text.charCodeAt(cut)
+            if (code >= 0xdc00 && code <= 0xdfff) cut--
+            pieces.push(text.slice(start, cut))
+            start = cut
+            cut += MAX_RUN_LENGTH
+        }
+    }
+    pieces.push(text.slice(start))
+    return pieces
+}
+
 function anthropicCountTokens(text: string): number {
     if (!anthropicTokenizer) {
         anthropicTokenizer = getAnthropicTokenizer()
     }
-    return anthropicTokenizer.encode(text.normalize("NFKC"), "all").length
+    let count = 0
+    for (const piece of splitLongRuns(text.normalize("NFKC"))) {
+        count += anthropicTokenizer.encode(piece, "all").length
+    }
+    return count
 }
 import { getLastUserMessage } from "./messages/query"
 
